@@ -1,0 +1,563 @@
+extends Node3D
+
+const RED = Color("d64541")
+const BLUE = Color("2f6fd6")
+const WOOD = Color("9a6338")
+const GOLD = Color("ffd23f")
+const SKIN = Color("ffd2a6")
+const DARK = Color("26273a")
+const STORY = [
+	["Chapter 1: The Last Camp", 25, 40.0],
+	["Chapter 2: Hold the Walls", 45, 120.0],
+	["Chapter 3: The Giant Warlord", 70, 280.0],
+]
+
+var world; var cam; var king; var ui; var health; var menu; var ring; var knob
+var mats = {}
+var foes = []; var archers = []; var towers = []; var coins = []; var arrows = []; var pads = []; var stack = []; var posts = []
+var tier = 0; var gold_text; var goal_text; var title_text
+const WALLS = [["WOOD", 300, 12, null], ["STONE", 700, 30, Color.WHITE], ["BRICK", 1300, 60, Color("d9684a")], ["DIAMOND", 2200, 100, Color("6ff3ff")]]
+var playing = false; var endless = false; var chapter = 0
+var gold; var hp; var weapon; var fence; var houses; var kills; var next_boss; var clock
+var spawn_wait; var shoot_wait; var pay_wait; var income
+var touch = null; var drag = Vector2.ZERO
+
+func _ready():
+	var sun = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, -35, 0)
+	sun.shadow_enabled = true
+	add_child(sun)
+	var env = WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = Color("9cc44e")
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color.WHITE
+	env.environment.ambient_light_energy = 0.45
+	add_child(env)
+	cam = Camera3D.new()
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = 26
+	cam.rotation_degrees.x = -55
+	add_child(cam)
+	build_ui()
+	new_world()
+	show_menu("KING DEFENSE", [["Story Mode", start.bind(false, 0)], ["Endless Mode", start.bind(true, 0)]])
+
+func part(parent, mesh, color, at):
+	if not mats.has(color):
+		var m = StandardMaterial3D.new()
+		m.albedo_color = color
+		mats[color] = m
+	var n = MeshInstance3D.new()
+	n.mesh = mesh
+	n.material_override = mats[color]
+	n.position = at
+	parent.add_child(n)
+	return n
+
+func box(parent, size, color, at):
+	var m = BoxMesh.new()
+	m.size = size
+	return part(parent, m, color, at)
+
+func ball(parent, r, color, at):
+	var m = SphereMesh.new()
+	m.radius = r
+	m.height = r * 2
+	return part(parent, m, color, at)
+
+func tube(parent, top, bottom, h, color, at):
+	var m = CylinderMesh.new()
+	m.top_radius = top
+	m.bottom_radius = bottom
+	m.height = h
+	return part(parent, m, color, at)
+
+func pivot(parent, at):
+	var n = Node3D.new()
+	n.position = at
+	parent.add_child(n)
+	return n
+
+func text(parent, content, at, size):
+	var l = Label3D.new()
+	l.text = content
+	l.position = at
+	l.font_size = size
+	l.pixel_size = 0.012
+	l.outline_size = 16
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	parent.add_child(l)
+	return l
+
+func bounds(n, xf, out):
+	if n is Node3D:
+		xf = xf * n.transform
+	if n is MeshInstance3D:
+		out.append(xf * n.get_aabb())
+	for child in n.get_children():
+		bounds(child, xf, out)
+
+func model(file, parent, width, at):
+	var holder = pivot(parent, at)
+	var m = load("res://assets/" + file).instantiate()
+	holder.add_child(m)
+	var found = []
+	bounds(m, Transform3D.IDENTITY, found)
+	var b = found[0]
+	for other in found:
+		b = b.merge(other)
+	var k = width / max(b.size.x, b.size.z)
+	var turn = Basis(Vector3.UP, PI / 2) if b.size.z > b.size.x * 1.5 else Basis()
+	var mid = Vector3(b.get_center().x, b.position.y, b.get_center().z)
+	m.transform = Transform3D(turn.scaled(Vector3.ONE * k), turn * (-mid * k)) * m.transform
+	return holder
+
+func character(color, size, at, is_king = false):
+	var root = pivot(world, at)
+	root.scale = Vector3.ONE * size
+	var file = "Knight.glb" if is_king else ("Barbarian.glb" if color == RED else "Rogue_Hooded.glb")
+	var m = load("res://assets/" + file).instantiate()
+	m.scale = Vector3.ONE * 0.85
+	root.add_child(m)
+	var unused = ["1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Spike_Shield", "2H_Sword", "Knight_Helmet", "Knife_Offhand", "1H_Crossbow", "Knife", "Throwable", "1H_Axe_Offhand", "2H_Axe", "Mug"]
+	for n in m.find_children("*", "MeshInstance3D", true, false):
+		if String(n.name) in unused:
+			n.visible = false
+	var anim = m.find_children("*", "AnimationPlayer", true, false)[0]
+	for loop in ["Idle", "Running_A"]:
+		anim.get_animation(loop).loop_mode = Animation.LOOP_LINEAR
+	anim.play("Idle")
+	if is_king:
+		tube(root, 0.42, 0.36, 0.25, GOLD, Vector3(0, 2.15, 0))
+		for i in 5:
+			var a = i * TAU / 5
+			tube(root, 0.0, 0.1, 0.25, GOLD, Vector3(sin(a) * 0.33, 2.38, cos(a) * 0.33))
+	if color == RED:
+		tube(root, 0.6, 0.6, 0.04, RED, Vector3(0, 0.08, 0))
+	var attack = "1H_Melee_Attack_Chop" if (is_king or color == RED) else "2H_Ranged_Shoot"
+	return {"node": root, "anim": anim, "attack": attack, "busy": 0.0}
+
+func animate(c, move, delta):
+	var moving = move.length() > 0.01
+	c.busy -= delta
+	if moving:
+		c.node.rotation.y = lerp_angle(c.node.rotation.y, atan2(move.x, move.z), min(1.0, delta * 12))
+	if moving or c.busy <= 0:
+		c.anim.play("Running_A" if moving else "Idle", 0.15)
+
+func swing_arm(c):
+	c.busy = 0.45
+	c.anim.stop()
+	c.anim.play(c.attack, 0.05, 1.8)
+
+func pop(n):
+	var full = n.scale
+	n.scale = full * 0.1
+	n.create_tween().tween_property(n, "scale", full, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+func new_world():
+	if world:
+		world.queue_free()
+	world = pivot(self, Vector3.ZERO)
+	foes = []; archers = []; towers = []; coins = []; arrows = []; stack = []; posts = []
+	tier = 0; gold = 0; hp = 100.0; weapon = 0; fence = 0.0; houses = 0; kills = 0; next_boss = 40; clock = 0.0
+	spawn_wait = 1.5; shoot_wait = 0.0; pay_wait = 0.0; income = 0.0
+	box(world, Vector3(70, 1, 90), Color("9cc44e"), Vector3(0, -0.5, 0))
+	box(world, Vector3(3.5, 0.1, 60), Color("dcae7a"), Vector3(0, 0, 0))
+	box(world, Vector3(50, 0.1, 3), Color("dcae7a"), Vector3(0, 0.01, 0))
+	box(world, Vector3(14, 0.1, 12), Color("cfa06c"), Vector3(0, 0.02, 0))
+	for i in 16:
+		model("trees_A_medium.gltf", world, 3.0, Vector3((15.5 + i % 2) * (-1 if i % 2 else 1), 0, -22 + i * 3))
+	model("building_blacksmith_blue.gltf", world, 3.2, Vector3(-11, 0, 9))
+	king = character(BLUE, 1.3, Vector3(0, 0, 1), true)
+	var torus = TorusMesh.new()
+	torus.inner_radius = 1.0
+	torus.outer_radius = 1.12
+	ring = part(world, torus, Color.WHITE, king.node.position)
+	pads = []
+	for d in [["ARCHER", -4.5, -3, 5], ["TOWER", 4.5, -3, 15], ["WEAPON", -4.5, 3, 20], ["WALL", 4.5, 3, 12], ["HOUSE", 0, 4.5, 25]]:
+		var at = Vector3(d[1], 0.1, d[2])
+		box(world, Vector3(2.4, 0.08, 2), Color("6f7a55"), at)
+		var fill = box(world, Vector3(2.4, 0.1, 2), Color("5ad15a"), at)
+		fill.scale.x = 0.01
+		var label = text(world, "", at + Vector3(0, 1.0, 0), 40)
+		var pad = {"kind": d[0], "at": at, "cost": d[3], "paid": 0, "fill": fill, "label": label}
+		pads.append(pad)
+		update_pad(pad)
+
+func update_pad(p):
+	var title = p.kind
+	if p.kind == "WALL":
+		title = "REPAIR WALL" if tier >= 4 else WALLS[tier][0] + " WALL"
+	p.label.text = "%s\n%d gold" % [title, p.cost - p.paid]
+	p.fill.scale.x = max(0.01, p.paid / float(p.cost))
+
+func style(color, radius = 24):
+	var s = StyleBoxFlat.new()
+	s.bg_color = color
+	s.set_corner_radius_all(radius)
+	s.set_border_width_all(4)
+	s.border_color = Color(1, 1, 1, 0.5)
+	return s
+
+func words(at, width, size, align):
+	var l = Label.new()
+	l.position = at
+	l.size = Vector2(width, size + 14)
+	l.clip_text = true
+	l.horizontal_alignment = align
+	l.add_theme_font_size_override("font_size", size)
+	ui.add_child(l)
+	return l
+
+func build_ui():
+	ui = CanvasLayer.new()
+	add_child(ui)
+	var card = Panel.new()
+	card.position = Vector2(30, 60)
+	card.size = Vector2(660, 180)
+	card.add_theme_stylebox_override("panel", style(Color(0.1, 0.11, 0.18, 0.85)))
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(card)
+	title_text = words(Vector2(55, 72), 610, 28, HORIZONTAL_ALIGNMENT_CENTER)
+	health = ProgressBar.new()
+	health.position = Vector2(55, 120)
+	health.size = Vector2(610, 32)
+	health.show_percentage = false
+	health.add_theme_stylebox_override("background", style(Color("3a3d52"), 12))
+	health.add_theme_stylebox_override("fill", style(Color("46c95a"), 12))
+	ui.add_child(health)
+	gold_text = words(Vector2(55, 172), 260, 34, HORIZONTAL_ALIGNMENT_LEFT)
+	gold_text.modulate = GOLD
+	goal_text = words(Vector2(325, 172), 340, 34, HORIZONTAL_ALIGNMENT_RIGHT)
+	var base = dot(180, Color(1, 1, 1, 0.3))
+	knob = dot(84, Color(1, 1, 1, 0.9))
+	knob.set_meta("base", base)
+
+func dot(size, color):
+	var p = Panel.new()
+	var s = StyleBoxFlat.new()
+	s.bg_color = color
+	s.set_corner_radius_all(size / 2)
+	p.add_theme_stylebox_override("panel", s)
+	p.size = Vector2(size, size)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(p)
+	return p
+
+func show_menu(title, buttons):
+	playing = false
+	touch = null
+	drag = Vector2.ZERO
+	menu = Control.new()
+	ui.add_child(menu)
+	var shade = ColorRect.new()
+	shade.color = Color(0.05, 0.06, 0.12, 0.75)
+	shade.size = Vector2(720, 1280)
+	menu.add_child(shade)
+	var list = VBoxContainer.new()
+	list.position = Vector2(110, 380)
+	list.size.x = 500
+	list.add_theme_constant_override("separation", 30)
+	menu.add_child(list)
+	var head = Label.new()
+	head.text = title
+	head.custom_minimum_size.x = 500
+	head.autowrap_mode = TextServer.AUTOWRAP_WORD
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	head.add_theme_font_size_override("font_size", 50)
+	head.add_theme_constant_override("outline_size", 14)
+	head.add_theme_color_override("font_outline_color", DARK)
+	list.add_child(head)
+	for b in buttons:
+		var button = Button.new()
+		button.text = b[0]
+		button.custom_minimum_size.y = 110
+		button.add_theme_font_size_override("font_size", 40)
+		button.pressed.connect(b[1])
+		button.add_theme_stylebox_override("normal", style(Color("2f6fd6")))
+		button.add_theme_stylebox_override("hover", style(Color("4487f0")))
+		button.add_theme_stylebox_override("pressed", style(Color("1f4f9e")))
+		button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		list.add_child(button)
+
+func start(is_endless, number):
+	endless = is_endless
+	chapter = number
+	menu.queue_free()
+	new_world()
+	playing = true
+
+func main_menu():
+	menu.queue_free()
+	show_menu("KING DEFENSE", [["Story Mode", start.bind(false, 0)], ["Endless Mode", start.bind(true, 0)]])
+
+func next_chapter():
+	chapter += 1
+	menu.queue_free()
+	playing = true
+	kills = 0
+	next_boss = STORY[chapter][1]
+	hp = 100.0
+
+func _unhandled_input(event):
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		touch = event.position if event.pressed and playing else null
+		drag = Vector2.ZERO
+	elif event is InputEventMouseMotion and touch != null:
+		drag = ((event.position - touch) / 80.0).limit_length(1.0)
+
+func spawn(boss):
+	var at = Vector3(randf_range(-12, 12), 0, -21 if randf() < 0.6 else 21)
+	var power = 1.0 + (clock / 120.0 if endless else chapter * 0.4)
+	for i in (1 if boss else 3):
+		var size = 3.2 if boss else 0.9
+		var c = character(RED, size, at + Vector3(i * 1.2, 0, 0))
+		var life = (STORY[chapter][2] if not endless else 40.0 * power) if boss else 2.0 * power
+		foes.append({"c": c, "hp": life, "size": size, "speed": 1.4 if boss else 2.3, "boss": boss})
+		pop(c.node)
+
+func shoot(from, power):
+	var best = null
+	var reach = 10.0
+	for f in foes:
+		var d = from.distance_to(f.c.node.position)
+		if d < reach:
+			best = f
+			reach = d
+	if best == null:
+		return false
+	var n = box(world, Vector3(0.1, 0.1, 0.9), Color.WHITE if weapon < 2 else GOLD, from + Vector3(0, 1.2, 0))
+	arrows.append({"n": n, "target": best, "power": power})
+	return true
+
+func hit(f, power):
+	if f.hp <= 0:
+		return
+	f.hp -= power
+	var at = f.c.node.position
+	var number = text(world, "-%d" % power, at + Vector3(randf_range(-0.6, 0.6), f.size * 2.2, 0), 44)
+	var t = number.create_tween()
+	t.tween_property(number, "position:y", number.position.y + 1.2, 0.5)
+	t.tween_callback(number.queue_free)
+	if f.hp <= 0:
+		foes.erase(f)
+		kills += 1
+		var fall = f.c.node.create_tween()
+		fall.tween_property(f.c.node, "rotation:x", -PI / 2, 0.25)
+		fall.tween_property(f.c.node, "scale", Vector3.ONE * 0.01, 0.25)
+		fall.tween_callback(f.c.node.queue_free)
+		for i in (20 if f.boss else 1):
+			var spot = at + Vector3(randf_range(-1, 1), 0.4, randf_range(-1, 1))
+			var coin = tube(world, 0.3, 0.3, 0.1, GOLD, spot)
+			coin.rotation.x = PI / 2
+			coins.append(coin)
+		if f.boss and not endless:
+			if chapter < STORY.size() - 1:
+				show_menu("Chapter clear!", [["Next Chapter", next_chapter]])
+			else:
+				show_menu("Your kingdom is safe!", [["Main Menu", main_menu]])
+
+func buy(p):
+	p.paid = 0
+	if p.kind == "ARCHER":
+		var a = character(BLUE, 0.9, p.at)
+		archers.append(a)
+		pop(a.node)
+		p.cost += 3
+	elif p.kind == "TOWER":
+		var i = towers.size()
+		var side = -1 if i % 4 < 2 else 1
+		var t = model("building_tower_A_blue.gltf", world, 2.2, Vector3(-8.8 if i % 2 == 0 else 8.8, 0, side * (6 + (i / 4) * 3)))
+		var guard = character(BLUE, 0.8, Vector3.ZERO)
+		guard.node.reparent(t, false)
+		var parts = []
+		bounds(t, Transform3D.IDENTITY, parts)
+		var top = 0.0
+		for part_box in parts:
+			top = max(top, part_box.end.y)
+		guard.node.position = Vector3(0, top - 0.2, 0)
+		towers.append(t)
+		pop(t)
+		p.cost += 10
+	elif p.kind == "WEAPON":
+		weapon += 1
+		p.cost += 25
+		pop(king.node)
+	elif p.kind == "WALL":
+		build_wall(min(tier, 3))
+		tier = min(tier + 1, 4)
+		p.cost = 40 if tier >= 4 else WALLS[tier][2]
+	else:
+		var h = model("building_home_A_blue.gltf", world, 2.6, Vector3(-11.5 if houses % 2 == 0 else 11.5, 0, -3 + (houses / 2) * 3.5))
+		pop(h)
+		houses += 1
+		p.cost += 15
+
+func build_wall(level):
+	for post in posts:
+		post.queue_free()
+	posts = []
+	fence = float(WALLS[level][1])
+	var spots = []
+	for x in [-6, -4, -2, 2, 4, 6]:
+		for z in [-6, 6]:
+			spots.append([Vector3(x, 0, z), 0.0, 2.0])
+	for z in [-4.75, -2.25, 2.25, 4.75]:
+		for x in [-7, 7]:
+			spots.append([Vector3(x, 0, z), PI / 2, 2.5])
+	var color = WALLS[level][3]
+	for spot in spots:
+		var piece = model("fence_wood_straight.gltf" if level == 0 else "wall_straight.gltf", world, spot[2], spot[0])
+		piece.rotation.y = spot[1]
+		if level >= 2:
+			for mesh in piece.find_children("*", "MeshInstance3D", true, false):
+				var m = StandardMaterial3D.new()
+				m.albedo_color = color
+				if level == 3:
+					m.metallic = 0.4
+					m.roughness = 0.1
+					m.emission_enabled = true
+					m.emission = Color("126c80")
+				mesh.material_override = m
+		posts.append(piece)
+		pop(piece)
+
+func _process(delta):
+	var spot = touch if touch != null else Vector2(360, 1100)
+	knob.position = spot + drag * 80 - knob.size / 2
+	knob.get_meta("base").position = spot - Vector2(90, 90)
+	cam.position = king.node.position + Vector3(0, 20, 14)
+	if not playing:
+		animate(king, Vector3.ZERO, delta)
+		return
+	clock += delta
+	var move = Vector3(drag.x, 0, drag.y)
+	var keys = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+	if keys != Vector2.ZERO:
+		move = Vector3(keys.x, 0, keys.y)
+	var me = king.node.position + move * 7 * delta
+	me.x = clamp(me.x, -13.0, 13.0)
+	me.z = clamp(me.z, -20.0, 20.0)
+	king.node.position = me
+	ring.position = me + Vector3(0, 0.15, 0)
+	animate(king, move, delta)
+
+	for i in archers.size():
+		var a = archers[i]
+		var angle = i * TAU / archers.size()
+		var gap = me + Vector3(sin(angle), 0, cos(angle)) * 2 - a.node.position
+		a.node.position += gap * min(1.0, delta * 5)
+		animate(a, gap if gap.length() > 0.2 else Vector3.ZERO, delta)
+
+	shoot_wait -= delta
+	if shoot_wait <= 0:
+		shoot_wait = 0.6
+		for c in [king] + archers:
+			if shoot(c.node.position, 1 + weapon):
+				swing_arm(c)
+		for t in towers:
+			shoot(t.position + Vector3(0, 3.0, 0), 2 + weapon)
+
+	spawn_wait -= delta
+	if spawn_wait <= 0:
+		spawn_wait = max(1.5, 4.5 - clock * 0.02)
+		spawn(false)
+	var goal = next_boss if endless else STORY[chapter][1]
+	if kills >= goal and next_boss > 0:
+		next_boss = next_boss + 40 if endless else 0
+		spawn(true)
+
+	for f in foes:
+		var at = f.c.node.position
+		var step = at.move_toward(me, f.speed * delta)
+		if fence > 0 and abs(step.x) < 7.4 and abs(step.z) < 6.4 and not (abs(at.x) < 7.4 and abs(at.z) < 6.4):
+			fence -= f.size * 4 * delta
+			animate(f.c, Vector3.ZERO, delta)
+			if randf() < delta * 2:
+				swing_arm(f.c)
+		elif at.distance_to(me) > f.size * 0.7 + 0.4:
+			f.c.node.position = step
+			animate(f.c, me - at, delta)
+		else:
+			hp -= f.size * 4 * delta
+			if randf() < delta * 2:
+				swing_arm(f.c)
+	if fence <= 0:
+		if not posts.is_empty():
+			for post in posts:
+				post.queue_free()
+			posts = []
+			tier = 0
+			for p in pads:
+				if p.kind == "WALL":
+					p.cost = WALLS[0][2]
+					p.paid = 0
+					update_pad(p)
+	for i in foes.size():
+		for j in range(i + 1, foes.size()):
+			var one = foes[i].c.node
+			var two = foes[j].c.node
+			var apart = two.position - one.position
+			var need = (foes[i].size + foes[j].size) * 0.5
+			if apart.length() < need:
+				var push = apart.normalized() * (need - apart.length()) * 0.5
+				one.position -= push
+				two.position += push
+
+	for a in arrows.duplicate():
+		if not playing:
+			break
+		var f = a.target
+		if f.hp <= 0:
+			arrows.erase(a)
+			a.n.queue_free()
+			continue
+		var to = f.c.node.position + Vector3(0, f.size, 0)
+		var way = to - a.n.position
+		a.n.rotation = Vector3(-atan2(way.y, Vector2(way.x, way.z).length()), atan2(way.x, way.z), 0)
+		a.n.position = a.n.position.move_toward(to, 24 * delta)
+		if a.n.position.distance_to(to) < 0.3:
+			arrows.erase(a)
+			a.n.queue_free()
+			hit(f, a.power)
+
+	for coin in coins.duplicate():
+		coin.rotate_y(delta * 4)
+		var d = coin.position.distance_to(me)
+		if d < 3:
+			coin.position = coin.position.move_toward(me + Vector3(0, 0.5, 0), 14 * delta)
+		if d < 1:
+			coins.erase(coin)
+			coin.queue_free()
+			gold += 1
+	income += delta * houses
+	if income >= 3:
+		income -= 3
+		gold += 1
+	while stack.size() < min(gold, 50):
+		stack.append(tube(king.node, 0.22, 0.22, 0.09, GOLD, Vector3(0, 0.8 + stack.size() * 0.11, -0.65)))
+	while stack.size() > min(gold, 50):
+		stack.pop_back().queue_free()
+
+	pay_wait -= delta
+	for p in pads:
+		if me.distance_to(p.at) < 1.4 and gold > 0 and pay_wait <= 0 and not (p.kind == "WEAPON" and weapon >= 3):
+			pay_wait = 0.08
+			gold -= 1
+			p.paid += 1
+			if p.paid >= p.cost:
+				buy(p)
+			update_pad(p)
+			if p.kind == "WEAPON" and weapon >= 3:
+				p.label.text = "WEAPON\nMAX"
+
+	health.value = hp
+	title_text.text = "Endless Mode" if endless else STORY[chapter][0]
+	gold_text.text = "Gold %d" % gold
+	goal_text.text = "Kills %d" % kills if endless else "Raiders %d/%d" % [min(kills, goal), goal]
+	if hp <= 0 and playing:
+		show_menu("The king has fallen!\nKills: %d" % kills, [["Try Again", start.bind(endless, chapter)], ["Main Menu", main_menu]])
