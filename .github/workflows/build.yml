@@ -1,0 +1,34 @@
+name: Build IPA
+on: workflow_dispatch
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get Godot
+        run: |
+          BASE=https://github.com/godotengine/godot/releases/download/4.8-stable
+          curl -sSLfo godot.zip $BASE/Godot_v4.8-stable_macos.arm64.zip
+          curl -sSLfo templates.tpz $BASE/Godot_v4.8-stable_export_templates.tpz
+          unzip -q godot.zip -d "$RUNNER_TEMP"
+          DIR="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
+          mkdir -p "$DIR"
+          unzip -qj templates.tpz templates/ios.zip templates/version.txt -d "$DIR"
+          rm godot.zip templates.tpz
+      - name: Make Xcode project
+        run: |
+          GODOT=$(find "$RUNNER_TEMP" -path '*Contents/MacOS/*' -type f | head -1)
+          mkdir build
+          touch build/.gdignore
+          "$GODOT" --headless --path . --import
+          "$GODOT" --headless --path . --export-release iOS build/KingDefense.ipa
+      - name: Build unsigned IPA
+        run: |
+          xcodebuild -project build/KingDefense.xcodeproj -scheme KingDefense -configuration Release -sdk iphoneos -derivedDataPath dd CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R dd/Build/Products/Release-iphoneos/*.app Payload/
+          zip -qr KingDefense.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KingDefense-IPA
+          path: KingDefense.ipa
