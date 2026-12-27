@@ -2,13 +2,13 @@ name: Build IPA
 on: workflow_dispatch
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Get Godot
         run: |
           BASE=https://github.com/godotengine/godot/releases/download/4.8-stable
-          curl -sSLfo godot.zip $BASE/Godot_v4.8-stable_macos.arm64.zip
+          curl -sSLfo godot.zip $BASE/Godot_v4.8-stable_macos.x86_64.zip
           curl -sSLfo templates.tpz $BASE/Godot_v4.8-stable_export_templates.tpz
           unzip -q godot.zip -d "$RUNNER_TEMP"
           DIR="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
