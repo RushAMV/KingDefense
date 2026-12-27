@@ -6,6 +6,10 @@ const WOOD = Color("9a6338")
 const GOLD = Color("ffd23f")
 const SKIN = Color("ffd2a6")
 const DARK = Color("26273a")
+const GRASS = Color("6eaa4f")
+const GRASS_LIGHT = Color("91c96b")
+const STONE = Color("d9d2b8")
+const INK = Color("253044")
 const STORY = [
 	["Chapter 1: The Last Camp", 25, 40.0],
 	["Chapter 2: Hold the Walls", 45, 120.0],
@@ -20,6 +24,7 @@ const WALLS = [["WOOD", 300, 12, null], ["STONE", 700, 30, Color.WHITE], ["BRICK
 var playing = false; var endless = false; var chapter = 0
 var gold; var hp; var weapon; var fence; var houses; var kills; var next_boss; var clock
 var spawn_wait; var shoot_wait; var pay_wait; var income
+var music_player; var sfx_player; var health_label; var intro_layer
 var touch = null; var drag = Vector2.ZERO
 
 func _ready():
@@ -41,8 +46,9 @@ func _ready():
 	cam.rotation_degrees.x = -55
 	add_child(cam)
 	build_ui()
+	setup_audio()
 	new_world()
-	show_menu("KING DEFENSE", [["Story Mode", start.bind(false, 0)], ["Endless Mode", start.bind(true, 0)]])
+	show_intro()
 
 func part(parent, mesh, color, at):
 	if not mats.has(color):
@@ -137,8 +143,37 @@ func character(color, size, at, is_king = false):
 			tube(root, 0.0, 0.1, 0.25, GOLD, Vector3(sin(a) * 0.33, 2.38, cos(a) * 0.33))
 	if color == RED:
 		tube(root, 0.6, 0.6, 0.04, RED, Vector3(0, 0.08, 0))
-	var attack = "1H_Melee_Attack_Chop" if (is_king or color == RED) else "2H_Ranged_Shoot"
-	return {"node": root, "anim": anim, "attack": attack, "busy": 0.0}
+	var bow = make_bow(root) if is_king else null
+	var attack = "1H_Melee_Attack_Chop" if color == RED else "2H_Ranged_Shoot"
+	return {"node": root, "anim": anim, "attack": attack, "busy": 0.0, "bow": bow}
+
+func rod(parent, a, b, radius, color):
+	var direction = b - a
+	var mesh = CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = direction.length()
+	var node = part(parent, mesh, color, (a + b) * 0.5)
+	node.quaternion = Quaternion(Vector3.UP, direction.normalized())
+	return node
+
+func make_bow(parent):
+	var holder = pivot(parent, Vector3(0.55, 1.25, 0.35))
+	var count = 2 if weapon >= 1 else 1
+	for tier_index in count:
+		var offset = Vector3(tier_index * 0.18, 0, tier_index * -0.08)
+		var wood = Color("8b4d2c") if weapon == 0 else Color("c78a3c")
+		var pts = [Vector3(0, -0.48, 0), Vector3(0.20, -0.28, 0), Vector3(0.28, 0, 0), Vector3(0.20, 0.28, 0), Vector3(0, 0.48, 0)]
+		for i in range(pts.size() - 1):
+			rod(holder, pts[i] + offset, pts[i + 1] + offset, 0.045 if weapon == 0 else 0.055, wood)
+		rod(holder, pts[0] + offset, pts[4] + offset, 0.012, Color("eee6d2"))
+	return holder
+
+func refresh_bow():
+	if king and is_instance_valid(king.node):
+		if king.bow and is_instance_valid(king.bow):
+			king.bow.queue_free()
+		king.bow = make_bow(king.node)
 
 func animate(c, move, delta):
 	var moving = move.length() > 0.01
@@ -165,10 +200,17 @@ func new_world():
 	foes = []; archers = []; towers = []; coins = []; arrows = []; stack = []; posts = []
 	tier = 0; gold = 0; hp = 100.0; weapon = 0; fence = 0.0; houses = 0; kills = 0; next_boss = 40; clock = 0.0
 	spawn_wait = 1.5; shoot_wait = 0.0; pay_wait = 0.0; income = 0.0
-	box(world, Vector3(70, 1, 90), Color("9cc44e"), Vector3(0, -0.5, 0))
-	box(world, Vector3(3.5, 0.1, 60), Color("dcae7a"), Vector3(0, 0, 0))
-	box(world, Vector3(50, 0.1, 3), Color("dcae7a"), Vector3(0, 0.01, 0))
-	box(world, Vector3(14, 0.1, 12), Color("cfa06c"), Vector3(0, 0.02, 0))
+	box(world, Vector3(70, 1, 90), GRASS, Vector3(0, -0.5, 0))
+	# A readable dirt lane with soft grassy shoulders.
+	box(world, Vector3(4.2, 0.12, 60), Color("c9a477"), Vector3(0, 0.02, 0))
+	box(world, Vector3(48, 0.12, 3.6), Color("c9a477"), Vector3(0, 0.025, 0))
+	box(world, Vector3(14, 0.14, 12), Color("b98b5d"), Vector3(0, 0.04, 0))
+	for i in range(44):
+		var x = randf_range(-30, 30)
+		var z = randf_range(-40, 40)
+		if abs(x) > 3.2 and abs(z) > 2.8:
+			var patch = box(world, Vector3(randf_range(0.5, 1.5), 0.025, randf_range(0.5, 1.5)), GRASS_LIGHT if i % 2 == 0 else Color("5f9848"), Vector3(x, 0.025, z))
+			patch.rotation.y = randf_range(0, TAU)
 	for i in 16:
 		model("trees_A_medium.gltf", world, 3.0, Vector3((15.5 + i % 2) * (-1 if i % 2 else 1), 0, -22 + i * 3))
 	model("building_blacksmith_blue.gltf", world, 3.2, Vector3(-11, 0, 9))
@@ -180,10 +222,12 @@ func new_world():
 	pads = []
 	for d in [["ARCHER", -4.5, -3, 5], ["TOWER", 4.5, -3, 15], ["WEAPON", -4.5, 3, 20], ["WALL", 4.5, 3, 12], ["HOUSE", 0, 4.5, 25]]:
 		var at = Vector3(d[1], 0.1, d[2])
-		box(world, Vector3(2.4, 0.08, 2), Color("6f7a55"), at)
-		var fill = box(world, Vector3(2.4, 0.1, 2), Color("5ad15a"), at)
+		box(world, Vector3(2.75, 0.22, 2.35), Color("65452f"), at + Vector3(0, 0.08, 0))
+		box(world, Vector3(2.58, 0.12, 2.18), STONE, at + Vector3(0, 0.22, 0))
+		var fill = box(world, Vector3(2.42, 0.035, 2.02), Color("8fbf70"), at + Vector3(0, 0.30, 0))
 		fill.scale.x = 0.01
-		var label = text(world, "", at + Vector3(0, 1.0, 0), 40)
+		var label = text(world, "", at + Vector3(0, 1.05, 0), 34)
+		label.modulate = Color("fff7df")
 		var pad = {"kind": d[0], "at": at, "cost": d[3], "paid": 0, "fill": fill, "label": label}
 		pads.append(pad)
 		update_pad(pad)
@@ -217,22 +261,26 @@ func build_ui():
 	ui = CanvasLayer.new()
 	add_child(ui)
 	var card = Panel.new()
-	card.position = Vector2(30, 60)
-	card.size = Vector2(660, 180)
-	card.add_theme_stylebox_override("panel", style(Color(0.1, 0.11, 0.18, 0.85)))
+	card.position = Vector2(22, 42)
+	card.size = Vector2(676, 196)
+	card.add_theme_stylebox_override("panel", style(Color(0.075, 0.10, 0.14, 0.91), 28))
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(card)
-	title_text = words(Vector2(55, 72), 610, 28, HORIZONTAL_ALIGNMENT_CENTER)
+	title_text = words(Vector2(55, 55), 610, 30, HORIZONTAL_ALIGNMENT_CENTER)
+	title_text.add_theme_color_override("font_color", Color("f5e9c9"))
 	health = ProgressBar.new()
-	health.position = Vector2(55, 120)
-	health.size = Vector2(610, 32)
+	health.position = Vector2(55, 105)
+	health.size = Vector2(610, 30)
 	health.show_percentage = false
 	health.add_theme_stylebox_override("background", style(Color("3a3d52"), 12))
 	health.add_theme_stylebox_override("fill", style(Color("46c95a"), 12))
 	ui.add_child(health)
-	gold_text = words(Vector2(55, 172), 260, 34, HORIZONTAL_ALIGNMENT_LEFT)
-	gold_text.modulate = GOLD
-	goal_text = words(Vector2(325, 172), 340, 34, HORIZONTAL_ALIGNMENT_RIGHT)
+	health_label = words(Vector2(55, 140), 610, 20, HORIZONTAL_ALIGNMENT_CENTER)
+	health_label.add_theme_font_size_override("font_size", 18)
+	health_label.add_theme_color_override("font_color", Color("e9f3ff"))
+	gold_text = words(Vector2(55, 171), 260, 34, HORIZONTAL_ALIGNMENT_LEFT)
+	gold_text.modulate = Color("ffd65a")
+	goal_text = words(Vector2(325, 171), 340, 34, HORIZONTAL_ALIGNMENT_RIGHT)
 	var base = dot(180, Color(1, 1, 1, 0.3))
 	knob = dot(84, Color(1, 1, 1, 0.9))
 	knob.set_meta("base", base)
@@ -248,6 +296,90 @@ func dot(size, color):
 	ui.add_child(p)
 	return p
 
+func setup_audio():
+	music_player = AudioStreamPlayer.new()
+	sfx_player = AudioStreamPlayer.new()
+	add_child(music_player)
+	add_child(sfx_player)
+	music_player.volume_db = -23.0
+	sfx_player.volume_db = -8.0
+	var wav = AudioStreamWAV.new()
+	wav.mix_rate = 22050
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	var data = PackedByteArray()
+	var notes = [196.0, 246.94, 293.66, 246.94, 220.0, 261.63, 329.63, 261.63]
+	for i in range(22050 * 4):
+		var t = float(i) / 22050.0
+		var freq = notes[int(t * 2.0) % notes.size()]
+		var envelope = min(1.0, fmod(t, 0.5) * 12.0) * 0.7
+		var sample = int(sin(TAU * freq * t) * 2500.0 * envelope)
+		data.append(sample & 255)
+		data.append((sample >> 8) & 255)
+	wav.data = data
+	music_player.stream = wav
+	music_player.play()
+	play_sfx(660.0, 0.09)
+
+func play_sfx(frequency = 520.0, duration = 0.08):
+	if not sfx_player:
+		return
+	var wav = AudioStreamWAV.new()
+	wav.mix_rate = 22050
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	var data = PackedByteArray()
+	var count = int(22050.0 * duration)
+	for i in range(count):
+		var fade = 1.0 - float(i) / max(1, count)
+		var sample = int(sin(TAU * frequency * i / 22050.0) * 6500.0 * fade)
+		data.append(sample & 255)
+		data.append((sample >> 8) & 255)
+	wav.data = data
+	sfx_player.stream = wav
+	sfx_player.play()
+
+func show_intro():
+	intro_layer = Control.new()
+	intro_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.add_child(intro_layer)
+	var bg = ColorRect.new()
+	bg.color = Color("101a24")
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	intro_layer.add_child(bg)
+	var emblem = Label.new()
+	emblem.text = "R"
+	emblem.position = Vector2(290, 420)
+	emblem.size = Vector2(140, 150)
+	emblem.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	emblem.add_theme_font_size_override("font_size", 118)
+	emblem.add_theme_color_override("font_color", Color("e8bd63"))
+	intro_layer.add_child(emblem)
+	var studio = Label.new()
+	studio.text = "RUSH STUDIO"
+	studio.position = Vector2(100, 570)
+	studio.size = Vector2(520, 70)
+	studio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	studio.add_theme_font_size_override("font_size", 42)
+	studio.add_theme_color_override("font_color", Color("fff3d6"))
+	intro_layer.add_child(studio)
+	var subtitle = Label.new()
+	subtitle.text = "PRESENTS"
+	subtitle.position = Vector2(100, 635)
+	subtitle.size = Vector2(520, 40)
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 18)
+	subtitle.add_theme_color_override("font_color", Color("aeb9c2"))
+	intro_layer.add_child(subtitle)
+	intro_layer.modulate.a = 0.0
+	var tween = create_tween()
+	tween.tween_property(intro_layer, "modulate:a", 1.0, 0.8)
+	tween.tween_interval(1.6)
+	tween.tween_property(intro_layer, "modulate:a", 0.0, 0.7)
+	tween.tween_callback(func():
+		intro_layer.queue_free()
+		show_menu("KING DEFENSE", [["Story Mode", start.bind(false, 0)], ["Endless Mode", start.bind(true, 0)]])
+	)
+
 func show_menu(title, buttons):
 	playing = false
 	touch = null
@@ -255,32 +387,41 @@ func show_menu(title, buttons):
 	menu = Control.new()
 	ui.add_child(menu)
 	var shade = ColorRect.new()
-	shade.color = Color(0.05, 0.06, 0.12, 0.75)
-	shade.size = Vector2(720, 1280)
+	shade.color = Color(0.035, 0.055, 0.075, 0.78)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	menu.add_child(shade)
+	var card = Panel.new()
+	card.position = Vector2(48, 335)
+	card.size = Vector2(624, 610)
+	card.add_theme_stylebox_override("panel", style(Color(0.075, 0.10, 0.16, 0.94), 34))
+	menu.add_child(card)
 	var list = VBoxContainer.new()
-	list.position = Vector2(110, 380)
-	list.size.x = 500
+	list.position = Vector2(105, 385)
+	list.size = Vector2(510, 500)
 	list.add_theme_constant_override("separation", 30)
 	menu.add_child(list)
 	var head = Label.new()
 	head.text = title
-	head.custom_minimum_size.x = 500
+	head.custom_minimum_size = Vector2(500, 105)
 	head.autowrap_mode = TextServer.AUTOWRAP_WORD
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	head.add_theme_font_size_override("font_size", 50)
+	head.add_theme_font_size_override("font_size", 48)
+	head.add_theme_color_override("font_color", Color("f7edda"))
 	head.add_theme_constant_override("outline_size", 14)
 	head.add_theme_color_override("font_outline_color", DARK)
 	list.add_child(head)
 	for b in buttons:
 		var button = Button.new()
 		button.text = b[0]
-		button.custom_minimum_size.y = 110
-		button.add_theme_font_size_override("font_size", 40)
-		button.pressed.connect(b[1])
-		button.add_theme_stylebox_override("normal", style(Color("2f6fd6")))
-		button.add_theme_stylebox_override("hover", style(Color("4487f0")))
-		button.add_theme_stylebox_override("pressed", style(Color("1f4f9e")))
+		button.custom_minimum_size.y = 104
+		button.add_theme_font_size_override("font_size", 36)
+		button.pressed.connect(func():
+			play_sfx(740.0, 0.07)
+			b[1].call()
+		)
+		button.add_theme_stylebox_override("normal", style(Color("286bd1"), 24))
+		button.add_theme_stylebox_override("hover", style(Color("3d82e8"), 24))
+		button.add_theme_stylebox_override("pressed", style(Color("1d4fa5"), 24))
 		button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		list.add_child(button)
 
@@ -352,8 +493,15 @@ func hit(f, power):
 		fall.tween_callback(f.c.node.queue_free)
 		for i in (20 if f.boss else 1):
 			var spot = at + Vector3(randf_range(-1, 1), 0.4, randf_range(-1, 1))
-			var coin = tube(world, 0.3, 0.3, 0.1, GOLD, spot)
+			var coin = tube(world, 0.34, 0.34, 0.12, Color("ffcf36"), spot)
 			coin.rotation.x = PI / 2
+			var coin_mat = StandardMaterial3D.new()
+			coin_mat.albedo_color = Color("ffd447")
+			coin_mat.metallic = 0.72
+			coin_mat.roughness = 0.22
+			coin_mat.emission_enabled = true
+			coin_mat.emission = Color("a87912")
+			coin.material_override = coin_mat
 			coins.append(coin)
 		if f.boss and not endless:
 			if chapter < STORY.size() - 1:
@@ -386,6 +534,8 @@ func buy(p):
 	elif p.kind == "WEAPON":
 		weapon += 1
 		p.cost += 25
+		refresh_bow()
+		play_sfx(880.0, 0.16)
 		pop(king.node)
 	elif p.kind == "WALL":
 		build_wall(min(tier, 3))
@@ -534,6 +684,7 @@ func _process(delta):
 			coins.erase(coin)
 			coin.queue_free()
 			gold += 1
+			play_sfx(920.0, 0.045)
 	income += delta * houses
 	if income >= 3:
 		income -= 3
@@ -556,8 +707,10 @@ func _process(delta):
 				p.label.text = "WEAPON\nMAX"
 
 	health.value = hp
-	title_text.text = "Endless Mode" if endless else STORY[chapter][0]
+	health_label.text = "KINGDOM HEALTH  %d%%" % int(clamp(hp, 0, 100))
+	title_text.text = "ENDLESS MODE" if endless else STORY[chapter][0]
 	gold_text.text = "Gold %d" % gold
 	goal_text.text = "Kills %d" % kills if endless else "Raiders %d/%d" % [min(kills, goal), goal]
 	if hp <= 0 and playing:
-		show_menu("The king has fallen!\nKills: %d" % kills, [["Try Again", start.bind(endless, chapter)], ["Main Menu", main_menu]])
+		play_sfx(150.0, 0.35)
+		show_menu("THE KING HAS FALLEN\nKills: %d" % kills, [["Try Again", start.bind(endless, chapter)], ["Main Menu", main_menu]])
