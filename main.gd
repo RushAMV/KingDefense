@@ -30,6 +30,8 @@ var playing = false; var endless = false; var chapter = 0
 var gold; var hp; var weapon; var fence; var houses; var kills; var next_boss; var clock
 var spawn_wait; var shoot_wait; var pay_wait; var income
 var music_player; var sfx_player; var health_label; var intro_layer
+var menu_music_stream; var combat_music_stream
+var hud_elements = []
 var archer_level = 0
 var touch = null; var drag = Vector2.ZERO
 
@@ -205,7 +207,7 @@ func new_world():
 		world.queue_free()
 	world = pivot(self, Vector3.ZERO)
 	foes = []; archers = []; towers = []; coins = []; arrows = []; stack = []; posts = []
-	tier = 0; gold = 0; hp = 100.0; weapon = 0; fence = 0.0; houses = 0; kills = 0; next_boss = 40; clock = 0.0
+	tier = 0; gold = 0; hp = 100.0; weapon = 0; fence = 0.0; houses = 0; kills = 0; next_boss = 40; clock = 0.0; archer_level = 0
 	spawn_wait = 1.5; shoot_wait = 0.0; pay_wait = 0.0; income = 0.0
 	box(world, Vector3(70, 1, 90), GRASS, Vector3(0, -0.5, 0))
 	# A readable dirt lane with soft grassy shoulders.
@@ -279,14 +281,17 @@ func words(at, width, size, align):
 func build_ui():
 	ui = CanvasLayer.new()
 	add_child(ui)
+	hud_elements.clear()
 	var card = Panel.new()
 	card.position = Vector2(22, 42)
 	card.size = Vector2(676, 196)
 	card.add_theme_stylebox_override("panel", style(Color(0.075, 0.10, 0.14, 0.91), 28))
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(card)
+	hud_elements.append(card)
 	title_text = words(Vector2(55, 55), 610, 30, HORIZONTAL_ALIGNMENT_CENTER)
 	title_text.add_theme_color_override("font_color", Color("f5e9c9"))
+	hud_elements.append(title_text)
 	health = ProgressBar.new()
 	health.position = Vector2(55, 105)
 	health.size = Vector2(610, 30)
@@ -294,15 +299,27 @@ func build_ui():
 	health.add_theme_stylebox_override("background", style(Color("3a3d52"), 12))
 	health.add_theme_stylebox_override("fill", style(Color("46c95a"), 12))
 	ui.add_child(health)
+	hud_elements.append(health)
 	health_label = words(Vector2(55, 137), 610, 20, HORIZONTAL_ALIGNMENT_CENTER)
 	health_label.add_theme_font_size_override("font_size", 18)
 	health_label.add_theme_color_override("font_color", Color("e9f3ff"))
+	hud_elements.append(health_label)
 	gold_text = words(Vector2(55, 176), 260, 34, HORIZONTAL_ALIGNMENT_LEFT)
 	gold_text.modulate = Color("ffd65a")
+	hud_elements.append(gold_text)
 	goal_text = words(Vector2(325, 176), 340, 34, HORIZONTAL_ALIGNMENT_RIGHT)
+	hud_elements.append(goal_text)
 	var base = dot(180, Color(1, 1, 1, 0.3))
 	knob = dot(84, Color(1, 1, 1, 0.9))
 	knob.set_meta("base", base)
+	hud_elements.append(base)
+	hud_elements.append(knob)
+	set_hud_visible(false)
+
+func set_hud_visible(value):
+	for element in hud_elements:
+		if is_instance_valid(element):
+			element.visible = value
 
 func dot(size, color):
 	var p = Panel.new()
@@ -315,28 +332,51 @@ func dot(size, color):
 	ui.add_child(p)
 	return p
 
-func setup_audio():
-	music_player = AudioStreamPlayer.new()
-	sfx_player = AudioStreamPlayer.new()
-	add_child(music_player)
-	add_child(sfx_player)
-	music_player.volume_db = -23.0
-	sfx_player.volume_db = -8.0
+func make_music_stream(combat):
 	var wav = AudioStreamWAV.new()
 	wav.mix_rate = 22050
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	var data = PackedByteArray()
-	var notes = [196.0, 246.94, 293.66, 246.94, 220.0, 261.63, 329.63, 261.63]
-	for i in range(22050 * 4):
+	var menu_notes = [196.0, 246.94, 293.66, 392.0, 329.63, 293.66, 246.94, 220.0]
+	var battle_notes = [146.83, 174.61, 220.0, 196.0, 164.81, 196.0, 246.94, 220.0]
+	var notes = battle_notes if combat else menu_notes
+	for i in range(22050 * 8):
 		var t = float(i) / 22050.0
-		var freq = notes[int(t * 2.0) % notes.size()]
-		var envelope = min(1.0, fmod(t, 0.5) * 12.0) * 0.7
-		var sample = int(sin(TAU * freq * t) * 2500.0 * envelope)
+		var beat = fmod(t, 0.5)
+		var note_index = int(t * 2.0) % notes.size()
+		var freq = notes[note_index]
+		var envelope = min(1.0, beat * 16.0) * max(0.0, 1.0 - beat * 1.4)
+		var fundamental = sin(TAU * freq * t)
+		var harmony = sin(TAU * freq * 2.0 * t) * 0.22
+		var bass = sin(TAU * (freq * 0.5) * t) * 0.3
+		var pulse = 0.75 if not combat else (0.55 + 0.2 * sin(TAU * 3.0 * t))
+		var sample = int((fundamental + harmony + bass) * 2600.0 * envelope * pulse)
 		data.append(sample & 255)
 		data.append((sample >> 8) & 255)
 	wav.data = data
-	music_player.stream = wav
+	return wav
+
+func set_combat_music(combat):
+	if not music_player:
+		return
+	var target = combat_music_stream if combat else menu_music_stream
+	if music_player.stream == target and music_player.playing:
+		return
+	music_player.stream = target
+	music_player.volume_db = -20.0 if not combat else -24.0
+	music_player.play()
+
+func setup_audio():
+	music_player = AudioStreamPlayer.new()
+	sfx_player = AudioStreamPlayer.new()
+	add_child(music_player)
+	add_child(sfx_player)
+	music_player.volume_db = -20.0
+	sfx_player.volume_db = -8.0
+	menu_music_stream = make_music_stream(false)
+	combat_music_stream = make_music_stream(true)
+	music_player.stream = menu_music_stream
 	music_player.play()
 	play_sfx(660.0, 0.09)
 
@@ -358,42 +398,66 @@ func play_sfx(frequency = 520.0, duration = 0.08):
 	sfx_player.play()
 
 func show_intro():
+	set_hud_visible(false)
 	intro_layer = Control.new()
 	intro_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.add_child(intro_layer)
 	var bg = ColorRect.new()
-	bg.color = Color("101a24")
+	bg.color = Color("080f19")
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	intro_layer.add_child(bg)
+	var halo = Panel.new()
+	halo.position = Vector2(190, 330)
+	halo.size = Vector2(340, 340)
+	var halo_style = StyleBoxFlat.new()
+	halo_style.bg_color = Color(0.78, 0.56, 0.25, 0.08)
+	halo_style.set_corner_radius_all(170)
+	halo_style.set_border_width_all(3)
+	halo_style.border_color = Color("d9ad62")
+	halo.add_theme_stylebox_override("panel", halo_style)
+	intro_layer.add_child(halo)
 	var emblem = Label.new()
 	emblem.text = "R"
-	emblem.position = Vector2(290, 420)
-	emblem.size = Vector2(140, 150)
+	emblem.position = Vector2(250, 390)
+	emblem.size = Vector2(220, 210)
 	emblem.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	emblem.add_theme_font_size_override("font_size", 118)
+	emblem.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	emblem.add_theme_font_size_override("font_size", 170)
 	emblem.add_theme_color_override("font_color", Color("e8bd63"))
+	emblem.add_theme_color_override("font_outline_color", Color("3c2a18"))
+	emblem.add_theme_constant_override("outline_size", 8)
 	intro_layer.add_child(emblem)
 	var studio = Label.new()
 	studio.text = "RUSH STUDIO"
-	studio.position = Vector2(100, 570)
-	studio.size = Vector2(520, 70)
+	studio.position = Vector2(70, 690)
+	studio.size = Vector2(580, 74)
 	studio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	studio.add_theme_font_size_override("font_size", 42)
+	studio.add_theme_font_size_override("font_size", 48)
 	studio.add_theme_color_override("font_color", Color("fff3d6"))
 	intro_layer.add_child(studio)
+	var rule = ColorRect.new()
+	rule.position = Vector2(190, 775)
+	rule.size = Vector2(340, 3)
+	rule.color = Color("c99a52")
+	intro_layer.add_child(rule)
 	var subtitle = Label.new()
-	subtitle.text = "PRESENTS"
-	subtitle.position = Vector2(100, 635)
-	subtitle.size = Vector2(520, 40)
+	subtitle.text = "A RUSH STUDIO PRODUCTION"
+	subtitle.position = Vector2(70, 800)
+	subtitle.size = Vector2(580, 44)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size", 18)
-	subtitle.add_theme_color_override("font_color", Color("aeb9c2"))
+	subtitle.add_theme_font_size_override("font_size", 19)
+	subtitle.add_theme_color_override("font_color", Color("b8c2ce"))
 	intro_layer.add_child(subtitle)
 	intro_layer.modulate.a = 0.0
+	halo.scale = Vector2(0.72, 0.72)
+	emblem.scale = Vector2(0.8, 0.8)
 	var tween = create_tween()
-	tween.tween_property(intro_layer, "modulate:a", 1.0, 0.8)
-	tween.tween_interval(1.6)
-	tween.tween_property(intro_layer, "modulate:a", 0.0, 0.7)
+	tween.set_parallel(true)
+	tween.tween_property(intro_layer, "modulate:a", 1.0, 0.9)
+	tween.tween_property(halo, "scale", Vector2.ONE, 1.0).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(emblem, "scale", Vector2.ONE, 0.85).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.chain().tween_interval(2.0)
+	tween.tween_property(intro_layer, "modulate:a", 0.0, 0.9)
 	tween.tween_callback(func():
 		intro_layer.queue_free()
 		show_main_menu()
@@ -403,6 +467,9 @@ func show_menu(title, buttons):
 	playing = false
 	touch = null
 	drag = Vector2.ZERO
+	set_hud_visible(false)
+	if menu and is_instance_valid(menu):
+		menu.queue_free()
 	menu = Control.new()
 	ui.add_child(menu)
 	var shade = ColorRect.new()
@@ -445,7 +512,84 @@ func show_menu(title, buttons):
 		list.add_child(button)
 
 func show_main_menu():
-	show_menu("KING DEFENSE", [["STORY MODE", show_story_select], ["ENDLESS MODE", start.bind(true, 0)]])
+	playing = false
+	set_hud_visible(false)
+	if menu and is_instance_valid(menu):
+		menu.queue_free()
+	menu = Control.new()
+	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.add_child(menu)
+	var shade = ColorRect.new()
+	shade.color = Color(0.025, 0.045, 0.075, 0.90)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu.add_child(shade)
+	var top_line = ColorRect.new()
+	top_line.position = Vector2(80, 180)
+	top_line.size = Vector2(560, 3)
+	top_line.color = Color("c99a52")
+	menu.add_child(top_line)
+	var studio = Label.new()
+	studio.text = "RUSH STUDIO PRESENTS"
+	studio.position = Vector2(50, 205)
+	studio.size = Vector2(620, 42)
+	studio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	studio.add_theme_font_size_override("font_size", 20)
+	studio.add_theme_color_override("font_color", Color("d7b777"))
+	menu.add_child(studio)
+	var title = Label.new()
+	title.text = "KING\nDEFENSE"
+	title.position = Vector2(45, 285)
+	title.size = Vector2(630, 250)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 82)
+	title.add_theme_color_override("font_color", Color("fff0d2"))
+	title.add_theme_color_override("font_outline_color", Color("172333"))
+	title.add_theme_constant_override("outline_size", 14)
+	menu.add_child(title)
+	var tagline = Label.new()
+	tagline.text = "THE KINGDOM IS YOURS TO DEFEND"
+	tagline.position = Vector2(50, 545)
+	tagline.size = Vector2(620, 46)
+	tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tagline.add_theme_font_size_override("font_size", 18)
+	tagline.add_theme_color_override("font_color", Color("b8c4d0"))
+	menu.add_child(tagline)
+	var story_button = Button.new()
+	story_button.text = "STORY MODE"
+	story_button.position = Vector2(90, 690)
+	story_button.size = Vector2(540, 112)
+	story_button.add_theme_font_size_override("font_size", 34)
+	story_button.add_theme_stylebox_override("normal", style(Color("286bd1"), 26))
+	story_button.add_theme_stylebox_override("hover", style(Color("3d82e8"), 26))
+	story_button.add_theme_stylebox_override("pressed", style(Color("1d4fa5"), 26))
+	story_button.pressed.connect(func():
+		play_sfx(740.0, 0.07)
+		show_story_select()
+	)
+	menu.add_child(story_button)
+	var endless_button = Button.new()
+	endless_button.text = "ENDLESS MODE"
+	endless_button.position = Vector2(90, 830)
+	endless_button.size = Vector2(540, 112)
+	endless_button.add_theme_font_size_override("font_size", 34)
+	endless_button.add_theme_stylebox_override("normal", style(Color("414c5e"), 26))
+	endless_button.add_theme_stylebox_override("hover", style(Color("596a80"), 26))
+	endless_button.add_theme_stylebox_override("pressed", style(Color("303b4c"), 26))
+	endless_button.pressed.connect(func():
+		play_sfx(740.0, 0.07)
+		start(true, 0)
+	)
+	menu.add_child(endless_button)
+	var footer = Label.new()
+	footer.text = "A KINGDOM UNDER SIEGE  •  BUILD  •  UPGRADE  •  SURVIVE"
+	footer.position = Vector2(45, 1080)
+	footer.size = Vector2(630, 55)
+	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	footer.add_theme_font_size_override("font_size", 15)
+	footer.add_theme_color_override("font_color", Color("9aa8b8"))
+	menu.add_child(footer)
+	set_combat_music(false)
 
 func show_story_select():
 	if menu and is_instance_valid(menu):
@@ -458,6 +602,7 @@ func show_story_select():
 	])
 
 func show_storyboard(number):
+	set_hud_visible(false)
 	if menu and is_instance_valid(menu):
 		menu.queue_free()
 	var panel = Control.new()
@@ -540,6 +685,8 @@ func start(is_endless, number):
 		menu.queue_free()
 	new_world()
 	playing = true
+	set_hud_visible(true)
+	set_combat_music(true)
 
 func main_menu():
 	if menu and is_instance_valid(menu):
@@ -581,6 +728,7 @@ func shoot(from, power):
 			reach = d
 	if best == null:
 		return false
+	play_sfx(390.0 if weapon == 0 else 470.0, 0.045)
 	var n = box(world, Vector3(0.1, 0.1, 0.9), Color("f4ead1") if weapon < 2 else Color("ffd34e"), from + Vector3(0, 1.2, 0))
 	arrows.append({"n": n, "target": best, "power": power})
 	return true
@@ -588,6 +736,7 @@ func shoot(from, power):
 func hit(f, power):
 	if f.hp <= 0:
 		return
+	play_sfx(210.0, 0.055)
 	f.hp -= power
 	var at = f.c.node.position
 	var number = text(world, "-%d" % power, at + Vector3(randf_range(-0.6, 0.6), f.size * 2.2, 0), 44)
