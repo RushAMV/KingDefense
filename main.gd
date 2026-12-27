@@ -15,6 +15,11 @@ const STORY = [
 	["Chapter 2: Hold the Walls", 45, 120.0],
 	["Chapter 3: The Giant Warlord", 70, 280.0],
 ]
+const STORY_PANELS = [
+	["THE LAST CAMP", "The kingdom has fallen quiet. Beyond the green hills, raiders gather beneath a blood-red banner.", "A young king takes up his bow. This time, the walls will not fall."],
+	["HOLD THE WALLS", "The raiders return with heavier armor and siege weapons. The outer defenses begin to crack.", "Build your defenses, train your archers, and protect the people behind the gates."],
+	["THE GIANT WARLORD", "A giant warlord marches at the head of the final invasion. Every road leads to the castle.", "Upgrade your weapons and stand with your kingdom. The final battle begins now."]
+]
 
 var world; var cam; var king; var ui; var health; var menu; var ring; var knob
 var mats = {}
@@ -25,6 +30,7 @@ var playing = false; var endless = false; var chapter = 0
 var gold; var hp; var weapon; var fence; var houses; var kills; var next_boss; var clock
 var spawn_wait; var shoot_wait; var pay_wait; var income
 var music_player; var sfx_player; var health_label; var intro_layer
+var archer_level = 0
 var touch = null; var drag = Vector2.ZERO
 
 func _ready():
@@ -130,7 +136,8 @@ func character(color, size, at, is_king = false):
 	root.add_child(m)
 	var unused = ["1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Spike_Shield", "2H_Sword", "Knight_Helmet", "Knife_Offhand", "1H_Crossbow", "Knife", "Throwable", "1H_Axe_Offhand", "2H_Axe", "Mug"]
 	for n in m.find_children("*", "MeshInstance3D", true, false):
-		if String(n.name) in unused:
+		var part_name = String(n.name).to_lower()
+		if String(n.name) in unused or (is_king and (part_name.contains("sword") or part_name.contains("shield") or part_name.contains("crossbow"))):
 			n.visible = false
 	var anim = m.find_children("*", "AnimationPlayer", true, false)[0]
 	for loop in ["Idle", "Running_A"]:
@@ -220,7 +227,7 @@ func new_world():
 	torus.outer_radius = 1.12
 	ring = part(world, torus, Color.WHITE, king.node.position)
 	pads = []
-	for d in [["ARCHER", -4.5, -3, 5], ["TOWER", 4.5, -3, 15], ["WEAPON", -4.5, 3, 20], ["WALL", 4.5, 3, 12], ["HOUSE", 0, 4.5, 25]]:
+	for d in [["ARCHER", -4.5, -3, 5], ["TOWER", 4.5, -3, 15], ["WEAPON", -4.5, 3, 20], ["WALL", 4.5, 3, 12], ["HOUSE", 0, 4.5, 25], ["ARCHER UP", 0, -4.5, 35]]:
 		var at = Vector3(d[1], 0.1, d[2])
 		box(world, Vector3(2.75, 0.22, 2.35), Color("65452f"), at + Vector3(0, 0.08, 0))
 		box(world, Vector3(2.58, 0.12, 2.18), STONE, at + Vector3(0, 0.22, 0))
@@ -234,9 +241,21 @@ func new_world():
 
 func update_pad(p):
 	var title = p.kind
+	var detail = ""
 	if p.kind == "WALL":
 		title = "REPAIR WALL" if tier >= 4 else WALLS[tier][0] + " WALL"
-	p.label.text = "%s\n%d gold" % [title, p.cost - p.paid]
+		detail = "BLOCKS RAIDERS"
+	elif p.kind == "HOUSE":
+		detail = "PASSIVE GOLD / 3 SEC"
+	elif p.kind == "ARCHER":
+		detail = "ADDS A DEFENDER"
+	elif p.kind == "ARCHER UP":
+		detail = "ARCHER DAMAGE +1"
+	elif p.kind == "TOWER":
+		detail = "AUTO-FIRE DEFENSE"
+	elif p.kind == "WEAPON":
+		detail = "KING BOW UPGRADE"
+	p.label.text = "%s\n%s\n%d gold" % [title, detail, p.cost - p.paid]
 	p.fill.scale.x = max(0.01, p.paid / float(p.cost))
 
 func style(color, radius = 24):
@@ -377,7 +396,7 @@ func show_intro():
 	tween.tween_property(intro_layer, "modulate:a", 0.0, 0.7)
 	tween.tween_callback(func():
 		intro_layer.queue_free()
-		show_menu("KING DEFENSE", [["Story Mode", start.bind(false, 0)], ["Endless Mode", start.bind(true, 0)]])
+		show_main_menu()
 	)
 
 func show_menu(title, buttons):
@@ -425,16 +444,107 @@ func show_menu(title, buttons):
 		button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		list.add_child(button)
 
+func show_main_menu():
+	show_menu("KING DEFENSE", [["STORY MODE", show_story_select], ["ENDLESS MODE", start.bind(true, 0)]])
+
+func show_story_select():
+	if menu and is_instance_valid(menu):
+		menu.queue_free()
+	show_menu("SELECT A CHAPTER", [
+		["CHAPTER 1  ·  THE LAST CAMP", show_storyboard.bind(0)],
+		["CHAPTER 2  ·  HOLD THE WALLS", show_storyboard.bind(1)],
+		["CHAPTER 3  ·  THE GIANT WARLORD", show_storyboard.bind(2)],
+		["BACK", show_main_menu]
+	])
+
+func show_storyboard(number):
+	if menu and is_instance_valid(menu):
+		menu.queue_free()
+	var panel = Control.new()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.add_child(panel)
+	menu = panel
+	var shade = ColorRect.new()
+	shade.color = Color("10151f")
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	panel.add_child(shade)
+	var heading = Label.new()
+	heading.text = "KING DEFENSE  /  MANGA CHRONICLE"
+	heading.position = Vector2(35, 70)
+	heading.size = Vector2(650, 55)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size", 25)
+	heading.add_theme_color_override("font_color", Color("e8bd63"))
+	panel.add_child(heading)
+	var chapter_title = Label.new()
+	chapter_title.text = STORY_PANELS[number][0]
+	chapter_title.position = Vector2(35, 140)
+	chapter_title.size = Vector2(650, 70)
+	chapter_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	chapter_title.add_theme_font_size_override("font_size", 38)
+	chapter_title.add_theme_color_override("font_color", Color("fff3dc"))
+	panel.add_child(chapter_title)
+	var captions = [STORY_PANELS[number][1], STORY_PANELS[number][2]]
+	var panel_titles = ["THE KINGDOM IN DANGER", "A NEW OATH"]
+	for i in range(2):
+		var frame = Panel.new()
+		frame.position = Vector2(48, 255 + i * 265)
+		frame.size = Vector2(624, 220)
+		frame.add_theme_stylebox_override("panel", style(Color("e8dfca"), 12))
+		panel.add_child(frame)
+		var art = ColorRect.new()
+		art.position = Vector2(14, 14)
+		art.size = Vector2(596, 112)
+		art.color = Color("263449") if i == 0 else Color("3c4d3e")
+		frame.add_child(art)
+		var art_text = Label.new()
+		art_text.text = "⚔   RAIDERS APPROACH   ⚔" if i == 0 else "♛   THE KING RAISES HIS BOW   ♛"
+		art_text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		art_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		art_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		art_text.add_theme_font_size_override("font_size", 25)
+		art_text.add_theme_color_override("font_color", Color("fff2d4"))
+		art.add_child(art_text)
+		var caption = Label.new()
+		caption.text = panel_titles[i] + "\n" + captions[i]
+		caption.position = Vector2(22, 135)
+		caption.size = Vector2(580, 75)
+		caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		caption.add_theme_font_size_override("font_size", 19)
+		caption.add_theme_color_override("font_color", Color("202a39"))
+		frame.add_child(caption)
+	var begin = Button.new()
+	begin.text = "BEGIN CHAPTER"
+	begin.position = Vector2(80, 830)
+	begin.size = Vector2(560, 100)
+	begin.add_theme_font_size_override("font_size", 32)
+	begin.add_theme_stylebox_override("normal", style(Color("286bd1"), 24))
+	begin.pressed.connect(func():
+		panel.queue_free()
+		start(false, number)
+	)
+	panel.add_child(begin)
+	var back = Button.new()
+	back.text = "BACK TO CHAPTERS"
+	back.position = Vector2(80, 950)
+	back.size = Vector2(560, 70)
+	back.add_theme_font_size_override("font_size", 23)
+	back.add_theme_stylebox_override("normal", style(Color("414c5e"), 20))
+	back.pressed.connect(show_story_select)
+	panel.add_child(back)
+
 func start(is_endless, number):
 	endless = is_endless
 	chapter = number
-	menu.queue_free()
+	if menu and is_instance_valid(menu):
+		menu.queue_free()
 	new_world()
 	playing = true
 
 func main_menu():
-	menu.queue_free()
-	show_menu("KING DEFENSE", [["Story Mode", start.bind(false, 0)], ["Endless Mode", start.bind(true, 0)]])
+	if menu and is_instance_valid(menu):
+		menu.queue_free()
+	show_main_menu()
 
 func next_chapter():
 	chapter += 1
@@ -517,6 +627,10 @@ func buy(p):
 		archers.append(a)
 		pop(a.node)
 		p.cost += 3
+	elif p.kind == "ARCHER UP":
+		archer_level = min(archer_level + 1, 5)
+		p.cost += 25
+		play_sfx(780.0 + archer_level * 45.0, 0.14)
 	elif p.kind == "TOWER":
 		var i = towers.size()
 		var side = -1 if i % 4 < 2 else 1
@@ -543,7 +657,7 @@ func buy(p):
 		tier = min(tier + 1, 4)
 		p.cost = 40 if tier >= 4 else WALLS[tier][2]
 	else:
-		var h = model("building_home_A_blue.gltf", world, 2.6, Vector3(-11.5 if houses % 2 == 0 else 11.5, 0, -3 + (houses / 2) * 3.5))
+		var h = model("building_home_A_blue.gltf", world, 2.6, Vector3(-5.0 if houses % 2 == 0 else 5.0, 0, -3.8 + (houses / 2) * 2.0))
 		pop(h)
 		houses += 1
 		p.cost += 15
@@ -606,9 +720,10 @@ func _process(delta):
 
 	shoot_wait -= delta
 	if shoot_wait <= 0:
-		shoot_wait = max(0.18, 0.6 - weapon * 0.12)
+		shoot_wait = max(0.18, 0.6 - weapon * 0.12 - archer_level * 0.025)
 		for c in [king] + archers:
-			if shoot(c.node.position, 1 + weapon):
+			var attack_power = 1 + weapon + (archer_level if c != king else 0)
+			if shoot(c.node.position, attack_power):
 				swing_arm(c)
 		for t in towers:
 			shoot(t.position + Vector3(0, 3.0, 0), 2 + weapon)
@@ -690,6 +805,7 @@ func _process(delta):
 	if income >= 3:
 		income -= 3
 		gold += 1
+		play_sfx(520.0, 0.045)
 	while stack.size() < min(gold, 50):
 		stack.append(tube(king.node, 0.22, 0.22, 0.09, GOLD, Vector3(0, 0.8 + stack.size() * 0.11, -0.65)))
 	while stack.size() > min(gold, 50):
@@ -697,7 +813,7 @@ func _process(delta):
 
 	pay_wait -= delta
 	for p in pads:
-		if me.distance_to(p.at) < 1.4 and gold > 0 and pay_wait <= 0 and not (p.kind == "WEAPON" and weapon >= 3):
+		if me.distance_to(p.at) < 1.4 and gold > 0 and pay_wait <= 0 and not (p.kind == "WEAPON" and weapon >= 3) and not (p.kind == "ARCHER UP" and archer_level >= 5):
 			pay_wait = 0.08
 			gold -= 1
 			p.paid += 1
@@ -706,6 +822,8 @@ func _process(delta):
 			update_pad(p)
 			if p.kind == "WEAPON" and weapon >= 3:
 				p.label.text = "WEAPON\nMAX"
+			if p.kind == "ARCHER UP" and archer_level >= 5:
+				p.label.text = "ARCHER UP\nMAX"
 
 	health.value = hp
 	health_label.text = "KINGDOM HEALTH  %d%%" % int(clamp(hp, 0, 100))
