@@ -275,12 +275,12 @@ func build_ui():
 	health.add_theme_stylebox_override("background", style(Color("3a3d52"), 12))
 	health.add_theme_stylebox_override("fill", style(Color("46c95a"), 12))
 	ui.add_child(health)
-	health_label = words(Vector2(55, 140), 610, 20, HORIZONTAL_ALIGNMENT_CENTER)
+	health_label = words(Vector2(55, 137), 610, 20, HORIZONTAL_ALIGNMENT_CENTER)
 	health_label.add_theme_font_size_override("font_size", 18)
 	health_label.add_theme_color_override("font_color", Color("e9f3ff"))
-	gold_text = words(Vector2(55, 171), 260, 34, HORIZONTAL_ALIGNMENT_LEFT)
+	gold_text = words(Vector2(55, 176), 260, 34, HORIZONTAL_ALIGNMENT_LEFT)
 	gold_text.modulate = Color("ffd65a")
-	goal_text = words(Vector2(325, 171), 340, 34, HORIZONTAL_ALIGNMENT_RIGHT)
+	goal_text = words(Vector2(325, 176), 340, 34, HORIZONTAL_ALIGNMENT_RIGHT)
 	var base = dot(180, Color(1, 1, 1, 0.3))
 	knob = dot(84, Color(1, 1, 1, 0.9))
 	knob.set_meta("base", base)
@@ -471,7 +471,7 @@ func shoot(from, power):
 			reach = d
 	if best == null:
 		return false
-	var n = box(world, Vector3(0.1, 0.1, 0.9), Color.WHITE if weapon < 2 else GOLD, from + Vector3(0, 1.2, 0))
+	var n = box(world, Vector3(0.1, 0.1, 0.9), Color("f4ead1") if weapon < 2 else Color("ffd34e"), from + Vector3(0, 1.2, 0))
 	arrows.append({"n": n, "target": best, "power": power})
 	return true
 
@@ -511,6 +511,7 @@ func hit(f, power):
 
 func buy(p):
 	p.paid = 0
+	play_sfx(560.0, 0.10)
 	if p.kind == "ARCHER":
 		var a = character(BLUE, 0.9, p.at)
 		archers.append(a)
@@ -605,7 +606,7 @@ func _process(delta):
 
 	shoot_wait -= delta
 	if shoot_wait <= 0:
-		shoot_wait = 0.6
+		shoot_wait = max(0.18, 0.6 - weapon * 0.12)
 		for c in [king] + archers:
 			if shoot(c.node.position, 1 + weapon):
 				swing_arm(c)
