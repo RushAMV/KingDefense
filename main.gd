@@ -404,7 +404,7 @@ func show_intro():
 	intro_layer = Control.new()
 	intro_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.add_child(intro_layer)
-	var view = get_viewport_rect().size
+	var view = get_viewport().get_visible_rect().size
 	var cx = view.x * 0.5
 	var cy = view.y * 0.5
 	var bg = ColorRect.new()
@@ -532,7 +532,7 @@ func show_main_menu():
 	menu = Control.new()
 	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.add_child(menu)
-	var view = get_viewport_rect().size
+	var view = get_viewport().get_visible_rect().size
 	var w = view.x
 	var h = view.y
 	var shade = ColorRect.new()
